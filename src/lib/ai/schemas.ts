@@ -27,6 +27,8 @@ export const architectureSchema = z.object({
 
 export type ArchitectureResult = z.infer<typeof architectureSchema>;
 
+export const architectureResponseJsonSchema = z.toJSONSchema(architectureSchema, { io: "input" });
+
 export const terraformOutputSchema = z.object({
   files: z.array(z.object({ name: z.string(), content: z.string() })),
   warnings: z.array(z.string()),

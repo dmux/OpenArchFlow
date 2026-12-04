@@ -35,6 +35,7 @@ import { getResourceDef } from "@/lib/iac/terraform/resource-map";
 import { exportTerraform, exportTerraformZip } from "@/lib/export/terraform";
 import type { IaCOutput } from "@/lib/iac/types";
 import { OpenAIProviderError, parseOpenAIJson, requestOpenAIText } from "@/lib/ai/openai";
+import { requestOllamaJson } from "@/lib/ai/ollama";
 import { buildTerraformPrompts } from "@/lib/ai/prompts";
 import { terraformOutputSchema, terraformResponseJsonSchema } from "@/lib/ai/schemas";
 
@@ -156,6 +157,7 @@ export default function TerraformPanel({
   const bedrockConfig = useDiagramStore((s) => s.bedrockConfig);
   const bedrockModel = useDiagramStore((s) => s.bedrockModel);
   const aiProvider = useDiagramStore((s) => s.aiProvider);
+  const ollama = useDiagramStore((s) => s.aiProvider === "ollama" ? s.ollamaConfig : null);
   const openAIApiKey = useDiagramStore((s) => s.openAIApiKey);
   const openAIStatus = useDiagramStore((s) => s.openAIStatus);
   const openAIModel = useDiagramStore((s) => s.openAIModel);
@@ -234,12 +236,12 @@ export default function TerraformPanel({
   }, [nodes, edges, diagramName, region, providerVersion, isOpen, awsNodes.length]);
 
   const generateWithAI = useCallback(async () => {
-    if (aiProvider === "openai" && !openAIReady) {
+    if (aiProvider === "offline" || (aiProvider === "openai" && !openAIReady) || (aiProvider === "ollama" && !ollama)) {
       onConfigureAI();
       return;
     }
-    if (aiProvider !== "bedrock" && aiProvider !== "openai" && !geminiApiKey) {
-      toast.error("AI provider not configured. Set up Gemini or AWS Bedrock in AI settings.");
+    if (aiProvider !== "bedrock" && aiProvider !== "openai" && aiProvider !== "ollama" && !geminiApiKey) {
+      toast.error("AI provider not configured. Select a provider in AI settings.");
       return;
     }
     if (aiProvider === "bedrock" && !bedrockConfig) {
@@ -252,7 +254,13 @@ export default function TerraformPanel({
     }
     setIsGenerating(true);
     try {
-      if (aiProvider === "openai" && openAIApiKey) {
+      const openAI = aiProvider === "openai" && openAIApiKey
+        ? { apiKey: openAIApiKey, model: openAICustomModel.trim() || openAIModel }
+        : null;
+      const browserProvider = ollama
+        ? { name: "Ollama", config: ollama } as const
+        : openAI && { name: "OpenAI", config: openAI } as const;
+      if (browserProvider) {
         const staticBaseline = new TerraformGenerator({ region, providerVersion }).generate(
           nodes,
           edges,
@@ -266,24 +274,25 @@ export default function TerraformPanel({
           providerVersion,
           staticFiles: staticBaseline.files,
         });
-        const responseText = await requestOpenAIText({
-          apiKey: openAIApiKey,
-          model: openAICustomModel.trim() || openAIModel,
-          instructions: prompts.instructions,
-          input: prompts.input,
-          jsonSchema: {
-            type: "json_schema",
-            name: "terraform_output",
-            strict: true,
-            schema: terraformResponseJsonSchema,
-          },
-        });
-        const aiOutput = parseOpenAIJson(responseText, (value) =>
-          terraformOutputSchema.parse(value),
-        );
+        const aiOutput = browserProvider.name === "Ollama"
+          ? await requestOllamaJson({
+              ...browserProvider.config,
+              ...prompts,
+              format: terraformResponseJsonSchema,
+            }, (value) => terraformOutputSchema.parse(value))
+          : parseOpenAIJson(await requestOpenAIText({
+              ...browserProvider.config,
+              ...prompts,
+              jsonSchema: {
+                type: "json_schema",
+                name: "terraform_output",
+                strict: true,
+                schema: terraformResponseJsonSchema,
+              },
+            }), (value) => terraformOutputSchema.parse(value));
         setOutput(aiOutput);
         setEditedContent({});
-        toast.success("OpenAI-enhanced Terraform generated!");
+        toast.success(`${browserProvider.name}-enhanced Terraform generated!`);
         return;
       }
 
@@ -323,7 +332,7 @@ export default function TerraformPanel({
         onConfigureAI();
       }
       toast.error(
-        aiProvider === "openai" && err instanceof OpenAIProviderError
+        err instanceof OpenAIProviderError || (aiProvider === "ollama" && err instanceof Error)
           ? `${err.message} Using static generation.`
           : "AI generation failed. Using static generation.",
       );
@@ -332,7 +341,7 @@ export default function TerraformPanel({
     } finally {
       setIsGenerating(false);
     }
-  }, [nodes, edges, diagramName, region, providerVersion, geminiApiKey, geminiModel, aiProvider, bedrockConfig, bedrockModel, openAIReady, openAIApiKey, openAIModel, openAICustomModel, setOpenAIStatus, onConfigureAI]);
+  }, [nodes, edges, diagramName, region, providerVersion, geminiApiKey, geminiModel, aiProvider, bedrockConfig, bedrockModel, openAIReady, openAIApiKey, openAIModel, openAICustomModel, setOpenAIStatus, ollama, onConfigureAI]);
 
   const currentFileContent = useMemo(() => {
     if (!output) return "";
@@ -742,7 +751,9 @@ export default function TerraformPanel({
                         <p className="text-xs text-muted-foreground leading-relaxed">
                           <strong className="text-foreground">AI Enhancement</strong>{aiProvider === "openai"
                             ? " sends your diagram and Terraform baseline directly from this browser to OpenAI using your key."
-                            : " uses the selected AI provider and HashiCorp Terraform MCP where available to generate production-ready HCL."}
+                            : aiProvider === "ollama"
+                              ? " sends your diagram and Terraform baseline directly from this browser to your Ollama instance."
+                              : " uses the selected AI provider and HashiCorp Terraform MCP where available to generate production-ready HCL."}
                         </p>
                       </div>
                     </div>

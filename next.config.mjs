@@ -1,5 +1,5 @@
 import { createRequire } from 'module';
-import withPWAInit from '@ducanh2912/next-pwa';
+import withPWAInit, { runtimeCaching } from '@ducanh2912/next-pwa';
 
 const require = createRequire(import.meta.url);
 const pkg = require('./package.json');
@@ -26,6 +26,16 @@ const withPWA = withPWAInit({
     aggressiveFrontEndNavCaching: true,
     reloadOnOnline: true,
     disable: process.env.NODE_ENV === 'development',
+    workboxOptions: {
+        runtimeCaching: runtimeCaching.map((rule) => rule.options?.cacheName === 'cross-origin'
+            ? {
+                ...rule,
+                // Keep Ollama discovery in the document so it can trigger local network permission.
+                urlPattern: ({ sameOrigin, request, url }) => !sameOrigin &&
+                    !(request.cache === 'no-store' && url.pathname.endsWith('/api/tags')),
+            }
+            : rule),
+    },
 });
 
 export default withPWA(nextConfig);

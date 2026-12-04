@@ -17,6 +17,7 @@ import ReactMarkdown from 'react-markdown';
 import { toast } from 'sonner';
 import { useDiagramStore } from '@/lib/store';
 import { OpenAIProviderError, requestOpenAIText } from '@/lib/ai/openai';
+import { requestOllamaText } from '@/lib/ai/ollama';
 import { buildDiagramChatPrompt } from '@/lib/ai/prompts';
 
 interface DiagramChatProps {
@@ -53,6 +54,7 @@ export default function DiagramChat({
     const aiProvider = useDiagramStore((s) => s.aiProvider);
     const bedrockConfig = useDiagramStore((s) => s.bedrockConfig);
     const bedrockModel = useDiagramStore((s) => s.bedrockModel);
+    const ollamaConfig = useDiagramStore((s) => s.ollamaConfig);
     const openAIApiKey = useDiagramStore((s) => s.openAIApiKey);
     const openAIStatus = useDiagramStore((s) => s.openAIStatus);
     const openAIModel = useDiagramStore((s) => s.openAIModel);
@@ -85,8 +87,17 @@ export default function DiagramChat({
                 toast.error("Bedrock credentials expired. Please re-authenticate.");
                 return;
             }
+        } else if (aiProvider === "ollama") {
+            if (!ollamaConfig) {
+                onConfigureAI();
+                toast.error("Configure o Ollama para usar o chat.");
+                return;
+            }
         } else if (aiProvider === "openai" && !openAIReady) {
             toast.error("Configure sua chave OpenAI para habilitar o chat.");
+            return;
+        } else if (aiProvider === "offline") {
+            onConfigureAI();
             return;
         } else if (aiProvider !== "openai" && (!geminiApiKey || geminiApiKey === 'offline')) {
             toast.error("Please set your Gemini API Key first.");
@@ -99,6 +110,20 @@ export default function DiagramChat({
         setIsLoading(true);
 
         try {
+            if (aiProvider === "ollama" && ollamaConfig) {
+                const response = await requestOllamaText({
+                    ...ollamaConfig,
+                    instructions: buildDiagramChatPrompt({ currentNodes, currentEdges }),
+                    input: promptText,
+                    history: messages.map(({ role, content }) => ({ role, content })),
+                });
+                setMessages((prev) => [
+                    ...prev,
+                    { id: (Date.now() + 1).toString(), role: "assistant", content: response },
+                ]);
+                return;
+            }
+
             const chatHistory = messages.map(msg => ({
                 role: msg.role === 'assistant' ? 'model' : 'user',
                 content: msg.content

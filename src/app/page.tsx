@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useCallback, useEffect } from "react";
-import { WifiOff, Cloud, Laptop, Github, Loader2, Layers, Bot } from "lucide-react";
+import { WifiOff, Cloud, Laptop, Github, Loader2, Layers, Bot, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useDiagramStore } from "@/lib/store";
 import { toast } from "sonner";
@@ -35,7 +35,8 @@ import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useGoogleDriveSync } from "@/hooks/useGoogleDriveSync";
 import { useBedrockExpiry } from "@/hooks/useBedrockExpiry";
 import { OpenAIProviderError, parseOpenAIJson, requestOpenAIText } from "@/lib/ai/openai";
-import { architectureSchema, sanitizeArchitecture } from "@/lib/ai/schemas";
+import { requestOllamaJson } from "@/lib/ai/ollama";
+import { architectureResponseJsonSchema, architectureSchema, sanitizeArchitecture } from "@/lib/ai/schemas";
 import { buildArchitecturePrompt } from "@/lib/ai/prompts";
 
 // UI Components
@@ -67,6 +68,7 @@ function HomeContent() {
   const geminiModel = useDiagramStore((state) => state.geminiModel);
   const bedrockConfig = useDiagramStore((state) => state.bedrockConfig);
   const bedrockModel = useDiagramStore((state) => state.bedrockModel);
+  const ollamaConfig = useDiagramStore((state) => state.ollamaConfig);
   const openAIApiKey = useDiagramStore((state) => state.openAIApiKey);
   const openAIStatus = useDiagramStore((state) => state.openAIStatus);
   const openAIModel = useDiagramStore((state) => state.openAIModel);
@@ -179,6 +181,18 @@ function HomeContent() {
           result = sanitizeArchitecture(
             parseOpenAIJson(responseText, (value) => architectureSchema.parse(value)),
           );
+        } else if (aiProvider === "ollama") {
+          if (!ollamaConfig) {
+            setIsAIDialogOpen(true);
+            throw new Error("Configure o Ollama para gerar diagramas.");
+          }
+          const architecture = await requestOllamaJson({
+            ...ollamaConfig,
+            instructions: buildArchitecturePrompt({ currentNodes, currentEdges }),
+            input: prompt,
+            format: architectureResponseJsonSchema,
+          }, (value) => architectureSchema.parse(value));
+          result = sanitizeArchitecture(architecture);
         } else if (aiProvider === "bedrock") {
           if (!bedrockConfig) {
             setIsAIDialogOpen(true);
@@ -218,7 +232,7 @@ function HomeContent() {
 
           result = await response.json();
         } else {
-          if (!geminiApiKey || geminiApiKey === "offline") {
+          if (aiProvider === "offline" || !geminiApiKey || geminiApiKey === "offline") {
             setIsAIDialogOpen(true);
             throw new Error("Please configure an AI provider first.");
           }
@@ -288,6 +302,7 @@ function HomeContent() {
       setIsAIDialogOpen,
       bedrockConfig,
       bedrockModel,
+      ollamaConfig,
       geminiModel,
       openAIApiKey,
       openAIStatus,
@@ -341,6 +356,7 @@ function HomeContent() {
                       "animate-pulse bg-orange-500/20 shadow-[0_0_12px_4px_rgb(249_115_22_/_0.35)]",
                     aiProvider === "openai" &&
                       "animate-pulse bg-emerald-500/20 shadow-[0_0_12px_4px_rgb(16_185_129_/_0.35)]",
+                    aiProvider === "ollama" && "animate-pulse bg-violet-500/20",
                   )}
                 />
                 <button
@@ -355,7 +371,9 @@ function HomeContent() {
                           ? "AWS Bedrock ativo — clique para alterar"
                           : aiProvider === "openai"
                             ? "OpenAI ativo — clique para configurar"
-                          : "Local AI (WebLLM) ativo — clique para alterar"
+                            : aiProvider === "ollama"
+                              ? "Ollama ativo — clique para configurar"
+                              : "Local AI (WebLLM) ativo — clique para alterar"
                   }
                   className={cn(
                     "relative flex items-center justify-center w-10 h-10 rounded-2xl bg-background/80 backdrop-blur-xl border shadow-xl hover:bg-background/100 transition-all hover:scale-110 disabled:opacity-50 disabled:pointer-events-none",
@@ -364,6 +382,7 @@ function HomeContent() {
                     aiProvider === "local" && "border-emerald-500/60",
                     aiProvider === "bedrock" && "border-orange-500/60",
                     aiProvider === "openai" && "border-emerald-500/60",
+                    aiProvider === "ollama" && "border-violet-500/60",
                   )}
                 >
                   {aiProvider === "offline" && (
@@ -381,6 +400,7 @@ function HomeContent() {
                     </svg>
                   )}
                   {aiProvider === "openai" && <Bot className="w-4 h-4 text-emerald-600" />}
+                  {aiProvider === "ollama" && <Server className="w-4 h-4 text-violet-500" />}
                 </button>
               </div>
 
@@ -424,9 +444,11 @@ function HomeContent() {
             placeholder={
               aiProvider === "openai"
                 ? "Describe your architecture (OpenAI)..."
-                : aiProvider === "local"
-                ? "Describe using Local AI..."
-                : "Describe architecture (Gemini)..."
+                : aiProvider === "ollama"
+                  ? "Describe your architecture (Ollama)..."
+                  : aiProvider === "local"
+                    ? "Describe using Local AI..."
+                    : "Describe architecture (Gemini)..."
             }
           />
 

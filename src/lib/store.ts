@@ -4,6 +4,7 @@ import { temporal } from "zundo";
 import type { MiniStackNodeState, MiniStackConfig } from "./ministack/types";
 import { DEFAULT_MINISTACK_CONFIG } from "./ministack/types";
 import type { OpenAIProviderErrorCode } from "./ai/openai";
+import type { OllamaConfig } from "./ai/ollama";
 
 export interface BedrockCredentials {
   accessKeyId: string;
@@ -248,6 +249,14 @@ export const DEFAULT_EDGE_SETTINGS: EdgeSettings = {
   color: "",
 };
 
+type AIProvider = "offline" | "gemini" | "local" | "bedrock" | "openai" | "ollama";
+
+const OPENAI_SESSION_DEFAULTS = {
+  openAIApiKey: null,
+  openAIStatus: "not_configured" as const,
+  openAIErrorCode: null,
+};
+
 interface DiagramState {
   diagrams: Record<string, Diagram>;
   activeDiagramId: string | null;
@@ -255,12 +264,15 @@ interface DiagramState {
   selectedEdgeId: string | null;
   geminiApiKey: string | null;
   isOfflineMode: boolean;
-  aiProvider: "offline" | "gemini" | "local" | "bedrock" | "openai";
+  aiProvider: AIProvider;
   nodeDisplayMode: "card" | "icon";
   edgeSettings: EdgeSettings;
   setNodeDisplayMode: (mode: "card" | "icon") => void;
   setEdgeSettings: (settings: Partial<EdgeSettings>) => void;
-  setAiProvider: (provider: "offline" | "gemini" | "local" | "bedrock" | "openai") => void;
+  setAiProvider: (provider: AIProvider) => void;
+  ollamaConfig: OllamaConfig | null;
+  connectOllama: (config: OllamaConfig) => void;
+  disconnectOllama: () => void;
   openAIApiKey: string | null;
   openAISavedApiKey: string | null;
   openAIRememberKey: boolean;
@@ -431,11 +443,10 @@ export const useDiagramStore = create<DiagramState>()(
         geminiApiKey: null,
         isOfflineMode: false,
         aiProvider: "offline" as const,
-        openAIApiKey: null,
+        ollamaConfig: null,
+        ...OPENAI_SESSION_DEFAULTS,
         openAISavedApiKey: null,
         openAIRememberKey: false,
-        openAIStatus: "not_configured" as const,
-        openAIErrorCode: null,
         openAIModel: "gpt-6-luna",
         openAICustomModel: "",
         nodeDisplayMode: "icon" as const,
@@ -845,13 +856,13 @@ export const useDiagramStore = create<DiagramState>()(
           set((state) => ({
             aiProvider: provider,
             ...(state.aiProvider === "openai" && provider !== "openai"
-              ? {
-                  openAIApiKey: null,
-                  openAIStatus: "not_configured" as const,
-                  openAIErrorCode: null,
-                }
+              ? OPENAI_SESSION_DEFAULTS
               : {}),
           })),
+        connectOllama: (ollamaConfig) =>
+          set({ aiProvider: "ollama", isOfflineMode: false, ollamaConfig, ...OPENAI_SESSION_DEFAULTS }),
+        disconnectOllama: () =>
+          set({ aiProvider: "offline", isOfflineMode: true }),
         connectOpenAI: (apiKey, remember) =>
           set({
             aiProvider: "openai",
@@ -866,9 +877,7 @@ export const useDiagramStore = create<DiagramState>()(
           set({
             aiProvider: "offline",
             isOfflineMode: true,
-            openAIApiKey: null,
-            openAIStatus: "not_configured",
-            openAIErrorCode: null,
+            ...OPENAI_SESSION_DEFAULTS,
           }),
         deleteSavedOpenAIKey: () =>
           set({ openAISavedApiKey: null, openAIRememberKey: false }),
@@ -1804,6 +1813,7 @@ export const useDiagramStore = create<DiagramState>()(
           geminiApiKey: state.geminiApiKey,
           isOfflineMode: state.isOfflineMode,
           aiProvider: state.aiProvider,
+          ollamaConfig: state.ollamaConfig,
           geminiModel: state.geminiModel,
           bedrockConfig: state.bedrockConfig,
           bedrockModel: state.bedrockModel,
@@ -1826,9 +1836,7 @@ export const useDiagramStore = create<DiagramState>()(
         onRehydrateStorage: () => (state) => {
           if (state) {
             // OpenAI session credentials intentionally never survive a page reload.
-            state.openAIApiKey = null;
-            state.openAIStatus = "not_configured";
-            state.openAIErrorCode = null;
+            Object.assign(state, OPENAI_SESSION_DEFAULTS);
             if (state.aiProvider === "openai") {
               state.aiProvider = "offline";
               state.isOfflineMode = true;

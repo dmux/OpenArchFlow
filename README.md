@@ -25,7 +25,7 @@
   <img src="https://img.shields.io/badge/version-0.13.0-blue?style=flat-square" alt="Version 0.13.0" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License" />
   <img src="https://img.shields.io/badge/Next.js-16+-black?style=flat-square&logo=next.js" alt="Next.js 16+" />
-  <img src="https://img.shields.io/badge/AI-OpenAI%20%7C%20Gemini%20%7C%20AWS%20Bedrock%20%7C%20WebLLM-orange?style=flat-square" alt="AI Providers" />
+  <img src="https://img.shields.io/badge/AI-OpenAI%20%7C%20Ollama%20%7C%20Gemini%20%7C%20AWS%20Bedrock%20%7C%20WebLLM-orange?style=flat-square" alt="AI Providers" />
 </p>
 
 ---
@@ -77,6 +77,7 @@ Scan a live AWS account and turn its running resources into a diagram in seconds
 ### 🤖 Multi-Provider AI Engine
 
 - **OpenAI (BYOK)**: Use your own API key from the browser. OpenArchFlow sends OpenAI requests directly to `api.openai.com`; the key is kept in memory unless you enable **Lembrar neste dispositivo**, which stores it in this browser's local storage. Browser storage is not a secure vault. Use a dedicated key with minimum required permissions and configure OpenAI spending limits. The model selector includes the ten newest pricing-page entries plus an optional custom model; access to specialized models can vary by project.
+- **Ollama** sends diagram generation, chat, specifications, and Terraform requests directly from your browser to your Ollama instance. The instance URL and selected model are saved in this browser.
 - **Cloud AI (Gemini)**: Choose between **Gemini 2.0 Flash** (fastest), **Gemini 2.5 Flash** (balanced, default), or **Gemini 2.5 Pro** (most capable) — selectable directly from the AI Provider dialog.
 - **AWS Bedrock**: Two authentication methods — **SSO / IAM Identity Center** (Device Authorization Flow, no manual credential entry) or **Direct Access Keys** (IAM user keys or STS temporary credentials). Supports all Bedrock model families (Claude, Llama, Mistral, Titan, Cohere) with dynamic model discovery per account. Credentials are silently refreshed before expiry using the stored SSO token.
 - **Local AI (WebLLM)**: Privacy-focused, runs Phi-3 entirely in your browser via WebGPU.
@@ -88,6 +89,14 @@ Scan a live AWS account and turn its running resources into a diagram in seconds
 OpenAI is an explicit Bring Your Own Key (BYOK) option. The browser sends the key and AI request directly to OpenAI's API; OpenArchFlow does not configure an OpenAI key through environment variables or a server proxy. Key validation uses `GET /v1/models` and does not generate tokens. Responses requests set `store: false`.
 
 By default the key exists only in memory for the current session. Enabling **Lembrar neste dispositivo** saves it locally in the browser using the app's local settings storage. That storage is accessible to browser code on this device and is not equivalent to a secure vault. Disconnecting clears the session key and returns the app to Offline; a remembered key stays saved until you delete it. Create a dedicated project key with only the permissions needed for model listing and Responses, and configure spending limits in the OpenAI platform.
+
+#### Connect Ollama
+
+1. Start your [Ollama instance](https://docs.ollama.com/faq) and install a chat model with `ollama pull <model>`.
+2. Open **AI Provider → Ollama**. Leave `http://127.0.0.1:11434` for the default local instance, or enter your instance's base URL.
+3. Click **Buscar modelos**, select an installed model, and click **Usar Ollama**.
+
+For the [hosted app](https://app.openarchflow.cloud), add its origin to `OLLAMA_ORIGINS` and restart Ollama. For example, when starting Ollama from a terminal, run `OLLAMA_ORIGINS=https://app.openarchflow.cloud ollama serve`. Allow local network access if prompted by your browser. If your browser blocks access from the hosted app, run OpenArchFlow on localhost or use an HTTPS endpoint for Ollama. Choose a local model that supports structured output for diagrams and Terraform. [Ollama's browser setup](https://docs.ollama.com/faq#how-can-i-allow-additional-web-origins-to-access-ollama), [structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
 
 ### 💰 AWS Pricing & Cost Estimation
 

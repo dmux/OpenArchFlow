@@ -10,10 +10,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { WifiOff, Cloud, Laptop, Check, RefreshCw, Loader2, Bot, Trash2, ArrowLeft } from "lucide-react";
+import { WifiOff, Cloud, Laptop, Check, RefreshCw, Loader2, Bot, Server, Trash2, ArrowLeft } from "lucide-react";
 import { useDiagramStore } from "@/lib/store";
 import { toast } from "sonner";
 import { BedrockAuthDialog } from "./BedrockAuthDialog";
+import { OllamaProviderConfig } from "./OllamaProviderConfig";
 import { refreshBedrockCredentials } from "@/hooks/useBedrockExpiry";
 import { OpenAIProviderError, validateOpenAIApiKey } from "@/lib/ai/openai";
 
@@ -192,6 +193,7 @@ export function AIProviderDialog({ open, onClose }: AIProviderDialogProps) {
     offline: "Offline",
     gemini: "Gemini Cloud",
     openai: "OpenAI",
+    ollama: "Ollama",
     local: "Local (WebLLM)",
     bedrock: "AWS Bedrock",
   }[selectedProvider];
@@ -287,10 +289,25 @@ export function AIProviderDialog({ open, onClose }: AIProviderDialogProps) {
             </button>
             <button
               type="button"
+              onClick={() => handleChooseProvider("ollama")}
+              aria-pressed={aiProvider === "ollama"}
+              className={cn(
+                "flex min-h-20 items-start gap-2 rounded-xl border p-3 text-left transition-colors hover:border-violet-500/60",
+                aiProvider === "ollama" && "border-violet-500 bg-violet-500/5",
+              )}
+            >
+              <Server className="mt-0.5 h-4 w-4 shrink-0 text-violet-500" />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1 text-sm font-semibold">Ollama {aiProvider === "ollama" && <Check className="h-3.5 w-3.5 text-violet-500" />}</span>
+                <span className="mt-1 block text-xs text-muted-foreground">Conecta à sua instância</span>
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={() => handleChooseProvider("bedrock")}
               aria-pressed={aiProvider === "bedrock"}
               className={cn(
-                "col-span-2 flex min-h-16 items-start gap-2 rounded-xl border p-3 text-left transition-colors hover:border-orange-500/60",
+                "flex min-h-20 items-start gap-2 rounded-xl border p-3 text-left transition-colors hover:border-orange-500/60",
                 aiProvider === "bedrock" && "border-orange-500 bg-orange-500/5",
               )}
             >
@@ -305,6 +322,7 @@ export function AIProviderDialog({ open, onClose }: AIProviderDialogProps) {
           </div>
         ) : (
         <div className="grid gap-3 py-2">
+          {open && selectedProvider === "ollama" && <OllamaProviderConfig onClose={onClose} />}
           {/* Gemini Cloud */}
           {selectedProvider === "gemini" && <div
             className={cn(
