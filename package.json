@@ -21,7 +21,7 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "test": "node --test src/lib/ai/openai.test.ts",
+    "test": "node --test src/lib/ai/openai.test.ts src/lib/ai/webllm.test.ts",
     "lint": "eslint . --ext .js,.jsx,.ts,.tsx --max-warnings 0",
     "signaling": "node scripts/signaling.mjs"
   },

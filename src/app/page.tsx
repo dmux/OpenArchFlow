@@ -30,7 +30,7 @@ import GlueStudioPanel from "@/components/ministack/GlueStudioPanel";
 import { OnboardingTour } from "@/components/layout/OnboardingTour";
 
 // Service
-import { WebLLMService } from "@/lib/ai/webllm";
+import { WebLLMArchitectureError, WebLLMService } from "@/lib/ai/webllm";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useGoogleDriveSync } from "@/hooks/useGoogleDriveSync";
 import { useBedrockExpiry } from "@/hooks/useBedrockExpiry";
@@ -153,19 +153,11 @@ function HomeContent() {
           const service = WebLLMService.getInstance();
           if (!service.isReady()) throw new Error("Local model not ready yet.");
 
-          const rawJson = await service.generate(
+          result = await service.generate(
             prompt,
             currentNodes,
             currentEdges,
           );
-          try {
-            const parsed: unknown = JSON.parse(rawJson);
-            result = sanitizeArchitecture(architectureSchema.parse(parsed));
-          } catch {
-            throw new Error(
-              "A IA local retornou um diagrama inválido. Tente novamente.",
-            );
-          }
         } else if (aiProvider === "openai") {
           if (!openAIApiKey || openAIStatus !== "connected") {
             setIsAIDialogOpen(true);
@@ -266,7 +258,9 @@ function HomeContent() {
           setActivePanel(null); // Close AI panel on success
         }
       } catch (error) {
-        if (aiProvider !== "openai") console.error("Generation error:", error);
+        if (aiProvider !== "openai" && !(error instanceof WebLLMArchitectureError)) {
+          console.error("Generation error:", error);
+        }
         const message = error instanceof OpenAIProviderError
           ? error.message
           : error instanceof Error

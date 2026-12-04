@@ -1,60 +1,28 @@
-import { CreateMLCEngine, MLCEngine, InitProgressCallback } from "@mlc-ai/web-llm";
+import { CreateMLCEngine, type MLCEngine, type InitProgressCallback } from "@mlc-ai/web-llm";
+import { z } from "zod";
+import type { PromptDiagramEdge, PromptDiagramNode } from "./prompts";
+import { architectureSchema, sanitizeArchitecture, type ArchitectureResult } from "./schemas.ts";
 
 // Defines the model to use. Phi-3 is a good balance of speed and quality for this use case.
 const SELECTED_MODEL = "Phi-3-mini-4k-instruct-q4f16_1-MLC";
-const ARCHITECTURE_JSON_SCHEMA = JSON.stringify({
-    type: "object",
-    properties: {
-        nodes: {
-            type: "array",
-            items: {
-                type: "object",
-                properties: {
-                    id: { type: "string" },
-                    type: {
-                        type: "string",
-                        enum: ["aws-compute", "aws-database", "aws-network", "aws-storage", "default"],
-                    },
-                    data: {
-                        type: "object",
-                        properties: {
-                            label: { type: "string" },
-                            service: { type: "string" },
-                            metadata: {
-                                type: "object",
-                                additionalProperties: { type: "string" },
-                            },
-                        },
-                        required: ["label", "service"],
-                        additionalProperties: false,
-                    },
-                },
-                required: ["id", "data"],
-                additionalProperties: false,
-            },
-        },
-        edges: {
-            type: "array",
-            items: {
-                type: "object",
-                properties: {
-                    id: { type: "string" },
-                    source: { type: "string" },
-                    target: { type: "string" },
-                    label: { type: "string" },
-                },
-                required: ["id", "source", "target"],
-                additionalProperties: false,
-            },
-        },
-        recommendations: {
-            type: "array",
-            items: { type: "string" },
-        },
-    },
-    required: ["nodes", "edges"],
-    additionalProperties: false,
-});
+const architectureNodesSchema = architectureSchema.pick({ nodes: true });
+const architectureEdgesSchema = architectureSchema.pick({ edges: true, recommendations: true });
+
+const ARCHITECTURE_ERRORS = {
+    context: "O pedido e o diagrama atual ultrapassam o limite do modelo WebLLM. Reduza o texto ou selecione outro provider, como Ollama.",
+    length: "O WebLLM atingiu o limite antes de concluir o diagrama. Divida o pedido em etapas ou selecione outro provider, como Ollama.",
+    invalid: "O WebLLM retornou um diagrama em formato inválido. Reformule o pedido ou tente outro provider.",
+};
+
+export class WebLLMArchitectureError extends Error {
+    readonly code: keyof typeof ARCHITECTURE_ERRORS;
+
+    constructor(code: keyof typeof ARCHITECTURE_ERRORS) {
+        super(ARCHITECTURE_ERRORS[code]);
+        this.name = "WebLLMArchitectureError";
+        this.code = code;
+    }
+}
 
 export class WebLLMService {
     private static instance: WebLLMService;
@@ -84,57 +52,76 @@ export class WebLLMService {
         }
     }
 
-    public async generate(prompt: string, currentNodes?: any[], currentEdges?: any[]): Promise<string> {
-        if (!this.engine) {
-            throw new Error("WebLLM Engine not initialized");
+    public async generate(
+        prompt: string,
+        currentNodes: readonly PromptDiagramNode[] = [],
+        currentEdges: readonly PromptDiagramEdge[] = [],
+    ): Promise<ArchitectureResult> {
+        const existing = currentNodes.length > 0 ? JSON.stringify({
+            nodes: currentNodes.map(({ id, type, data }) => ({
+                id, type, data: { label: data?.label, service: data?.service, metadata: data?.metadata },
+            })),
+            edges: currentEdges.map(({ id, source, target, label }) => ({
+                id, source, target, label: typeof label === "string" ? label : undefined,
+            })),
+        }) : "";
+        const instructions = [
+            "Generate an AWS architecture graph as compact JSON. Include every requested component and connection once.",
+            "Use short unique IDs, exact AWS service names, and short labels. Include account names in labels when they distinguish components.",
+            "Omit optional fields unless useful. Every metadata value must be a string.",
+            existing && `Return the full updated graph. Keep existing IDs and components unless the user asks to remove them. Existing graph: ${existing}`,
+        ].filter(Boolean).join("\n");
+
+        try {
+            return sanitizeArchitecture(await this.generateArchitectureJson(prompt, instructions, architectureSchema));
+        } catch (error) {
+            if (!(error instanceof WebLLMArchitectureError) || error.code === "context") throw error;
+            // Each pass gets its own context window while the edge pass reuses the node IDs.
+            const { nodes } = await this.generateArchitectureJson(
+                prompt, `${instructions}\nReturn only the nodes.`, architectureNodesSchema,
+            );
+            if (nodes.length === 0) return { nodes, edges: [] };
+
+            const endpointId = z.enum(nodes.map(({ id }) => id));
+            const edgeSchema = architectureSchema.shape.edges.element.extend({ source: endpointId, target: endpointId });
+            const endpoints = JSON.stringify(nodes.map(({ id, data: { label, service } }) => ({ id, label, service })));
+            const connections = await this.generateArchitectureJson(
+                prompt,
+                `${instructions}\nReturn only the directed edges. Use the exact IDs from these nodes as source and target: ${endpoints}`,
+                architectureEdgesSchema.extend({ edges: z.array(edgeSchema) }),
+            );
+            return { nodes, ...connections };
         }
+    }
 
-        const hasExistingArchitecture = currentNodes && currentNodes.length > 0;
-        let serializedCurrent = "";
-
-        if (hasExistingArchitecture) {
-            serializedCurrent = JSON.stringify({ nodes: currentNodes, edges: currentEdges });
-        }
-
-        const systemPrompt = `
-      You are an AWS Architecture Expert.
-      Generate a JSON representation of an architecture.
-      
-      Nodes must have:
-      - id: unique string
-      - type: one of [aws-compute, aws-database, aws-network, aws-storage] or 'default'
-      - data: { label: string, service: string (e.g. EC2, S3), metadata: {} }
-
-      Edges:
-      - id, source, target, label
-      
-      ${hasExistingArchitecture ?
-                `The user ALREADY HAS an existing architecture.
-      CURRENT ARCHITECTURE JSON:
-      ${serializedCurrent}
-      
-      Your task is to MODIFY this architecture based on the user's request.
-      IMPORTANT: Return the FULL updated JSON, containing EVERYTHING from the existing architecture PLUS any new nodes or edges you add or modifications you make. Maintain existing IDs.`
-                :
-                `Return ONLY valid JSON matching this schema:
-      { "nodes": [], "edges": [] }`}
-    `;
+    private async generateArchitectureJson<T>(prompt: string, instructions: string, schema: z.ZodType<T>): Promise<T> {
+        if (!this.engine) throw new Error("WebLLM Engine not initialized");
 
         const response = await this.engine.chat.completions.create({
             messages: [
-                { role: "system", content: systemPrompt },
-                { role: "user", content: prompt }
+                { role: "system", content: instructions },
+                { role: "user", content: prompt },
             ],
-            // WebLLM requires the schema field to be a string when JSON mode is enabled.
-            // The complete architecture shape is validated by the shared Zod schema before use.
-            response_format: {
-                type: "json_object",
-                schema: ARCHITECTURE_JSON_SCHEMA,
-            },
-            temperature: 0.1, // Low temperature for consistent JSON
+            response_format: { type: "json_object", schema: JSON.stringify(z.toJSONSchema(schema)) },
+            temperature: 0.1,
+        }).catch((error: unknown) => {
+            if (error instanceof Error && error.name === "ContextWindowSizeExceededError") {
+                throw new WebLLMArchitectureError("context");
+            }
+            throw error;
         });
 
-        return response.choices[0].message.content || "{}";
+        const choice = response.choices[0];
+        const errorCode = choice?.finish_reason === "length" ? "length" : "invalid";
+        let json: unknown;
+        try {
+            json = JSON.parse(choice?.message.content ?? "");
+        } catch {
+            throw new WebLLMArchitectureError(errorCode);
+        }
+        const result = schema.safeParse(json);
+        if (!result.success) throw new WebLLMArchitectureError(errorCode);
+        return result.data;
     }
 
     public async generateSpecification(nodes: any[], edges: any[], diagramName?: string): Promise<string> {
